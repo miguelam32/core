@@ -548,7 +548,7 @@ interface DataStoreManager {
 
     suspend fun setEnableLiquidGlass(enable: Boolean)
 
-    /** One of [THEME_MODE_SYSTEM], [THEME_MODE_DARK], [THEME_MODE_LIGHT]. */
+    /** One of [THEME_MODE_SYSTEM], [THEME_MODE_DARK], [THEME_MODE_LIGHT], [THEME_MODE_AMOLED]. */
     val themeMode: Flow<String>
 
     suspend fun setThemeMode(mode: String)
@@ -691,6 +691,9 @@ interface DataStoreManager {
         const val THEME_MODE_DARK = "DARK"
         const val THEME_MODE_LIGHT = "LIGHT"
 
+        /** Dark with a pure black page and surface, for OLED screens. */
+        const val THEME_MODE_AMOLED = "AMOLED"
+
         const val THEME_COLOR_DEFAULT = "DEFAULT"
         const val THEME_COLOR_WALLPAPER = "WALLPAPER"
         const val THEME_COLOR_CUSTOM = "CUSTOM"
@@ -717,6 +720,23 @@ interface DataStoreManager {
         const val AI_PROVIDER_GEMINI = "gemini"
         const val AI_PROVIDER_OPENAI = "openai"
         const val AI_PROVIDER_CUSTOM_OPENAI = "custom_openai"
+
+        /**
+         * OpenAI-compatible providers the AI client has a preset base URL for, as stored setting →
+         * provider name. None has a default model, so Settings asks for a model ID.
+         */
+        val AI_PROVIDER_PRESETS: Map<String, String> =
+            linkedMapOf(
+                "openrouter" to "OpenRouter",
+                "groq" to "Groq",
+                "deepseek" to "DeepSeek",
+                "mistral" to "Mistral AI",
+                "xai" to "xAI (Grok)",
+                "together" to "Together AI",
+                "fireworks" to "Fireworks AI",
+                "cerebras" to "Cerebras",
+                "anthropic" to "Anthropic",
+            )
 
         const val LOCAL_PLAYLIST_FILTER_OLDER_FIRST = "older_first"
         const val LOCAL_PLAYLIST_FILTER_NEWER_FIRST = "newer_first"

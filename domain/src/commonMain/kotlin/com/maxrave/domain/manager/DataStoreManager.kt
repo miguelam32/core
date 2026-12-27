@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.domain.manager
 
 import com.maxrave.domain.data.model.discord.DiscordSession
@@ -746,10 +765,58 @@ interface DataStoreManager {
     /** The ListenBrainz username the token belongs to, kept only so settings can show it. */
     val listenBrainzUsername: Flow<String>
 
+    /**
+     * Saves token and username in one edit; an empty token clears both. The server is kept. With
+     * [validatedFor] set, saves only while that is still the stored server (a token checked against
+     * one server must never be sent to another); returns whether it saved.
+     */
     suspend fun setListenBrainzSession(
         token: String,
         username: String,
+        validatedFor: String? = null,
+    ): Boolean
+
+    /** Sets the server (empty for listenbrainz.org); a different one clears the token in the same edit. */
+    suspend fun setListenBrainzApiBase(apiBase: String)
+
+    /** The API base of a self-hosted ListenBrainz-compatible server, empty for listenbrainz.org. */
+    val listenBrainzApiBase: Flow<String>
+
+    /** Token, username and API base read from one snapshot, so a send never pairs a token with another server. */
+    val listenBrainzSession: Flow<ListenBrainzSessionData>
+
+    /** Clears the session only if it is still the one [token] and [apiBase] belong to. */
+    suspend fun clearListenBrainzSessionIf(
+        token: String,
+        apiBase: String,
     )
+
+    /** Libre.fm session key from auth.getSession, and the account it belongs to. */
+    val librefmSession: Flow<LibrefmSessionData>
+
+    suspend fun setLibrefmSession(
+        sessionKey: String,
+        username: String,
+    )
+
+    val librefmScrobbleEnabled: Flow<String>
+
+    suspend fun setLibrefmScrobbleEnabled(enabled: Boolean)
+
+    /** The teal.fm account, read in one snapshot. Null fields until the user logs in. */
+    val tealSession: Flow<TealSessionData>
+
+    /** Saves the whole account in one edit; an empty [did] clears it. */
+    suspend fun setTealSession(session: TealSessionData)
+
+    val tealScrobbleEnabled: Flow<String>
+
+    suspend fun setTealScrobbleEnabled(enabled: Boolean)
+
+    /** Whether "Show what you're playing" writes fm.teal.actor.status. */
+    val tealStatusEnabled: Flow<String>
+
+    suspend fun setTealStatusEnabled(enabled: Boolean)
 
     val listenBrainzScrobbleEnabled: Flow<String>
 
@@ -799,6 +866,11 @@ interface DataStoreManager {
         const val TRUE = "TRUE"
         const val FALSE = "FALSE"
 
+        /** The CID of the teal.fm status this device wrote (getString/putString; empty when none). */
+        const val TEAL_STATUS_CID = "teal_status_cid"
+
+        /** A teal.fm status delete that failed: "<did> <cid>" (getString/putString; empty when none). */
+        const val TEAL_PENDING_DELETE = "teal_pending_delete"
         const val THEME_MODE_SYSTEM = "SYSTEM"
         const val THEME_MODE_DARK = "DARK"
         const val THEME_MODE_LIGHT = "LIGHT"
@@ -868,3 +940,22 @@ interface DataStoreManager {
         const val AUTO_BACKUP_FREQUENCY_MONTHLY = "monthly"
     }
 }
+
+data class ListenBrainzSessionData(
+    val token: String,
+    val username: String,
+    /** Normalized API base, listenbrainz.org's own when none was set. */
+    val apiBase: String,
+)
+
+data class LibrefmSessionData(
+    val sessionKey: String,
+    val username: String,
+)
+
+data class TealSessionData(
+    val did: String = "",
+    val handle: String = "",
+    val pdsUrl: String = "",
+    val appPassword: String = "",
+)

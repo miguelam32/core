@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.media3.cast
 
 import androidx.media3.common.DeviceInfo
@@ -5,8 +24,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import com.maxrave.domain.data.player.GenericMediaItem
+import com.maxrave.domain.mediaservice.player.MediaPlayerListener
 import com.maxrave.logger.Logger
 import com.maxrave.media3.exoplayer.CrossfadeExoPlayerAdapter
 import com.maxrave.media3.exoplayer.toMedia3MediaItem
@@ -21,6 +42,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.simpmusic.cast.currentCastDeviceName
+import org.simpmusic.cast.isCastPlaybackFinished
+import org.simpmusic.cast.isGoogleCastSessionActive
 
 /**
  * Owns the local ↔ Cast-receiver handoff.
@@ -45,6 +68,10 @@ internal class CastHandoffManager(
     /** Receiver queue position -> playlist index in the adapter. */
     private var remoteToPlaylist = listOf<Int>()
     private var pushJob: Job? = null
+    private var appendJob: Job? = null
+
+    /** False from sending a window until the receiver takes it: an end reported in between is the previous track's. */
+    private var windowTaken = false
     private var positionPollJob: Job? = null
     private var recoverJob: Job? = null
 
@@ -60,7 +87,9 @@ internal class CastHandoffManager(
     private val playerListener =
         object : Player.Listener {
             override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) {
-                val remote = deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+                // A second check besides the device type: only a real Google Cast session hands off here,
+                // never a LAN receiver (whose player reports itself local anyway).
+                val remote = deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE && (isGoogleCastSessionActive() || isRemote)
                 if (remote == isRemote) return
                 isRemote = remote
                 if (remote) onCastConnected() else onCastDisconnected()
@@ -71,6 +100,7 @@ internal class CastHandoffManager(
                 reason: Int,
             ) {
                 if (!isRemote || mediaItem == null) return
+                windowTaken = true
                 onRemoteTransition()
             }
 
@@ -79,15 +109,26 @@ internal class CastHandoffManager(
                 adapter.notifyRemoteIsPlaying(isPlaying)
             }
 
+            override fun onTimelineChanged(
+                timeline: Timeline,
+                reason: Int,
+            ) {
+                // An item sent just before shuffle was switched on lands only now, in the old order.
+                if (isRemote && adapter.shuffleModeEnabled) dropItemsQueuedAhead()
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (!isRemote) return
-                adapter.notifyRemotePlaybackState(playbackState)
-                if (playbackState == Player.STATE_ENDED && adapter.hasNextMediaItem()) {
-                    // Single-item window (shuffle) or exhausted queue: advance through the
-                    // adapter so shuffle/repeat logic stays the single source of truth.
-                    Logger.d(TAG, "Receiver queue ended — advancing via adapter")
-                    adapter.seekToNext()
+                // Media3 reports an exhausted receiver queue as IDLE, not ENDED.
+                if (playbackState == Player.STATE_IDLE) {
+                    val finished = isCastPlaybackFinished()
+                    if (finished && windowTaken && pushJob?.isActive != true) {
+                        onReceiverFinished()
+                        return
+                    }
+                    if (!finished) Logger.w(TAG, "Receiver went idle without finishing playback")
                 }
+                adapter.notifyRemotePlaybackState(playbackState)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -106,7 +147,45 @@ internal class CastHandoffManager(
             pushQueueWindow(index, positionMs, playWhenReady)
         }
         sessionPlayer.addListener(playerListener)
+        adapter.addListener(
+            object : MediaPlayerListener {
+                override fun onShuffleModeEnabledChanged(
+                    shuffleModeEnabled: Boolean,
+                    list: List<GenericMediaItem>,
+                ) {
+                    dropItemsQueuedAhead()
+                }
+            },
+        )
         Logger.d(TAG, "Cast handoff manager started")
+    }
+
+    private fun onReceiverFinished() {
+        Logger.w(TAG, "Receiver played its last item, repeat=${adapter.repeatMode} hasNext=${adapter.hasNextMediaItem()}")
+        val endedIndex = adapter.currentMediaItemIndex
+        // Post this so the receiver's next "not playing" callback cannot pause the next track.
+        coroutineScope.launch {
+            // The user picked another track in the meantime.
+            if (!isRemote || adapter.currentMediaItemIndex != endedIndex) return@launch
+            when {
+                adapter.repeatMode == Player.REPEAT_MODE_ONE -> pushQueueWindow(endedIndex, 0, true)
+                adapter.hasNextMediaItem() -> {
+                    adapter.notifyRemoteIsPlaying(true)
+                    // Counted from the track that ended, so a Next pressed right now is not added to it.
+                    adapter.seekTo(adapter.getNextMediaItemIndex(endedIndex), 0)
+                }
+                else -> adapter.notifyRemotePlaybackState(Player.STATE_ENDED)
+            }
+        }
+    }
+
+    private fun dropItemsQueuedAhead() {
+        if (!isRemote) return
+        appendJob?.cancel()
+        val next = sessionPlayer.currentMediaItemIndex + 1
+        if (next >= sessionPlayer.mediaItemCount) return
+        sessionPlayer.removeMediaItems(next, sessionPlayer.mediaItemCount)
+        remoteToPlaylist = remoteToPlaylist.take(next)
     }
 
     private fun onCastConnected() {
@@ -129,6 +208,8 @@ internal class CastHandoffManager(
         stopPositionPolling()
         pushJob?.cancel()
         pushJob = null
+        appendJob?.cancel()
+        appendJob = null
         recoverJob?.cancel()
         recoverJob = null
         remoteToPlaylist = emptyList()
@@ -147,7 +228,8 @@ internal class CastHandoffManager(
 
     /**
      * Resolve URLs and (re)load the receiver queue starting at [startIndex].
-     * With shuffle on, only the current item is pushed — "next" stays adapter-driven.
+     * With shuffle on, only the current item is pushed. When the receiver finishes the window,
+     * the adapter chooses what plays next.
      */
     private fun pushQueueWindow(
         startIndex: Int,
@@ -155,6 +237,7 @@ internal class CastHandoffManager(
         playWhenReady: Boolean,
     ) {
         pushJob?.cancel()
+        appendJob?.cancel()
         pushJob =
             coroutineScope.launch {
                 try {
@@ -181,6 +264,8 @@ internal class CastHandoffManager(
                                 }
                             }.awaitAll()
                             .filterNotNull()
+                            // Shuffle may have been turned on while the old window was resolving.
+                            .let { if (adapter.shuffleModeEnabled) it.take(1) else it }
                     if (resolved.isEmpty() || resolved.first().first != startIndex) {
                         Logger.e(TAG, "Could not resolve a stream URL for index $startIndex — skipping ahead")
                         onResolveFailedWhileRemote(startIndex)
@@ -189,13 +274,12 @@ internal class CastHandoffManager(
                     resolveFailureCount = 0
                     Logger.d(TAG, "pushQueueWindow: resolved ${resolved.size}/${window.size} items, playlistIndices=${resolved.map { it.first }}")
                     remoteToPlaylist = resolved.map { it.first }
-                    // The receiver only ever holds this small window, so forwarding REPEAT_ALL would
-                    // loop the window forever instead of the real playlist. Map it to OFF and let
-                    // STATE_ENDED bubble back to the adapter, which owns shuffle/repeat. REPEAT_ONE is
-                    // safe to forward — it loops the current item, which is exactly the intent.
+                    // REPEAT_ALL would loop this window, not the playlist. The adapter chooses
+                    // what follows when the receiver finishes. REPEAT_ONE can loop the current item.
                     // PlayerConstants repeat values match Player.REPEAT_MODE_* 1:1.
                     sessionPlayer.repeatMode =
                         if (adapter.repeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                    windowTaken = false
                     sessionPlayer.setMediaItems(resolved.map { it.second }, 0, startPositionMs)
                     sessionPlayer.playWhenReady = playWhenReady
                     sessionPlayer.prepare()
@@ -242,19 +326,20 @@ internal class CastHandoffManager(
 
     private fun appendNextToRemoteQueue(playlistIndex: Int) {
         if (playlistIndex >= adapter.mediaItemCount) return
-        coroutineScope.launch {
-            try {
-                val item = adapter.getMediaItemAt(playlistIndex) ?: return@launch
-                val stream = withContext(Dispatchers.IO) { resolver.resolve(item.mediaId) } ?: return@launch
-                if (!isRemote) return@launch
-                sessionPlayer.addMediaItem(item.toCastMediaItem(stream))
-                remoteToPlaylist = remoteToPlaylist + playlistIndex
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Logger.e(TAG, "Appending next item failed: ${e.message}", e)
+        appendJob =
+            coroutineScope.launch {
+                try {
+                    val item = adapter.getMediaItemAt(playlistIndex) ?: return@launch
+                    val stream = withContext(Dispatchers.IO) { resolver.resolve(item.mediaId) } ?: return@launch
+                    if (!isRemote) return@launch
+                    sessionPlayer.addMediaItem(item.toCastMediaItem(stream))
+                    remoteToPlaylist = remoteToPlaylist + playlistIndex
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.e(TAG, "Appending next item failed: ${e.message}", e)
+                }
             }
-        }
     }
 
     /**

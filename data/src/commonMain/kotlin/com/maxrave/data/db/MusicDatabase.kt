@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.data.db
 
 import DatabaseDao
@@ -17,6 +36,7 @@ import com.maxrave.domain.data.entities.AutoEqEntryEntity
 import com.maxrave.domain.data.entities.AutoEqIndexMetaEntity
 import com.maxrave.domain.data.entities.BlockedArtistEntity
 import com.maxrave.domain.data.entities.BlockedSongEntity
+import com.maxrave.domain.data.entities.CarPinnedPlaylistEntity
 import com.maxrave.domain.data.entities.DeletedLyricsEntity
 import com.maxrave.domain.data.entities.EpisodeEntity
 import com.maxrave.domain.data.entities.EqualizerOutputEntity
@@ -55,8 +75,9 @@ import com.maxrave.domain.data.entities.PendingDownloadEntity
         ArtistMotionEntity::class, SyncChangeEntity::class, DeletedLyricsEntity::class,
         BlockedSongEntity::class, BlockedArtistEntity::class, PlaybackPositionEntity::class, RecognizedSongEntity::class,
         EqualizerPresetEntity::class, EqualizerOutputEntity::class, PendingDownloadEntity::class,
+        CarPinnedPlaylistEntity::class,
     ],
-    version = 34,
+    version = 35,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 2, to = 3), AutoMigration(
@@ -144,6 +165,13 @@ import com.maxrave.domain.data.entities.PendingDownloadEntity
         AutoMigration(31, 34),
         AutoMigration(30, 34),
         AutoMigration(29, 34),
+        // 35 adds car_pinned_playlist, the playlists pinned for Android Auto. One new table and nothing else.
+        AutoMigration(34, 35),
+        AutoMigration(33, 35),
+        AutoMigration(32, 35),
+        AutoMigration(31, 35),
+        AutoMigration(30, 35),
+        AutoMigration(29, 35),
     ],
 )
 @ConstructedBy(MusicDatabaseConstructor::class)

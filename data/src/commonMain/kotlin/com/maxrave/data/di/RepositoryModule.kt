@@ -1,5 +1,26 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.data.di
 
+import com.maxrave.data.mediaservice.LanCastManager
+import com.maxrave.domain.mediaservice.player.OutputSwitcher
 import com.maxrave.common.AppIdentity
 import com.maxrave.common.Config.SERVICE_SCOPE
 import com.maxrave.data.io.fileDir
@@ -20,6 +41,7 @@ import com.maxrave.data.repository.LyricsCanvasRepositoryImpl
 import com.maxrave.data.repository.PlaybackPositionRepositoryImpl
 import com.maxrave.data.repository.PlaylistRepositoryImpl
 import com.maxrave.data.repository.PodcastRepositoryImpl
+import com.maxrave.data.repository.CarRepositoryImpl
 import com.maxrave.data.repository.RecognitionHistoryRepositoryImpl
 import com.maxrave.data.repository.SearchRepositoryImpl
 import com.maxrave.data.repository.SongRepositoryImpl
@@ -45,6 +67,7 @@ import com.maxrave.domain.repository.LyricsCanvasRepository
 import com.maxrave.domain.repository.PlaybackPositionRepository
 import com.maxrave.domain.repository.PlaylistRepository
 import com.maxrave.domain.repository.PodcastRepository
+import com.maxrave.domain.repository.CarRepository
 import com.maxrave.domain.repository.RecognitionHistoryRepository
 import com.maxrave.domain.repository.SearchRepository
 import com.maxrave.domain.repository.SongRepository
@@ -127,6 +150,7 @@ val repositoryModule =
             SongRepositoryImpl(get(), get(), get(), get(), get(), get(), get())
         }
 
+        single<OutputSwitcher> { LanCastManager(get(), get(), get()) }
         single<StreamRepository>(createdAtStart = true) {
             StreamRepositoryImpl(get(), get())
         }
@@ -160,6 +184,9 @@ val repositoryModule =
             EqualizerRepositoryImpl(get(), get(), get())
         }
 
+        single<CarRepository> {
+            CarRepositoryImpl(get())
+        }
         single<RecognitionHistoryRepository> {
             RecognitionHistoryRepositoryImpl(get())
         }

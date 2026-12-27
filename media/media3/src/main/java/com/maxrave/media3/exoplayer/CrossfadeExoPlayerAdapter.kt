@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.media3.exoplayer
 
 import com.maxrave.domain.data.player.AudioOutputKind
@@ -57,6 +76,7 @@ import com.maxrave.media3.extension.PcmUdpExporter
 import com.maxrave.media3.audio.EqualizerCurve
 import com.maxrave.media3.audio.SleepFadeAudioProcessor
 import com.maxrave.media3.audio.StereoEffectsAudioProcessor
+import com.maxrave.media3.lancast.RemoteRendererPlayer
 import com.maxrave.media3.service.mediasourcefactory.isLiveStreamDetected
 import com.maxrave.media3.exoplayer.CrossfadeExoPlayerAdapter.Companion.SPEED_PITCH_STEP
 import com.maxrave.media3.service.mediasourcefactory.MergingMediaSourceFactory
@@ -688,6 +708,11 @@ internal class CrossfadeExoPlayerAdapter(
         }
     }
 
+    /** After a LAN cast: the session's delegate back on the local player before playback resumes here. */
+    internal fun restoreLocalDelegate() {
+        currentPlayer?.let { forwardingPlayer.swapDelegate(it) }
+    }
+
     /** Remote queue advanced — keep the local playlist pointer and UI in sync. */
     internal fun notifyRemoteTransition(playlistIndex: Int) {
         if (!isCastActive || playlistIndex !in playlist.indices) return
@@ -704,6 +729,11 @@ internal class CrossfadeExoPlayerAdapter(
         if (!isCastActive) return
         internalPlayWhenReady = isPlaying
         listeners.forEach { it.onIsPlayingChanged(isPlaying) }
+    }
+
+    internal fun notifyRemoteSeek(positionMs: Long) {
+        cachedPosition = positionMs
+        listeners.forEach { it.onSeeked(positionMs) }
     }
 
     internal fun notifyRemotePlaybackState(playbackState: Int) {
@@ -962,7 +992,8 @@ internal class CrossfadeExoPlayerAdapter(
         if (isCurrentTrackLive()) return
         castRemotePlayer?.let { remote ->
             remote.seekTo(positionMs)
-            cachedPosition = positionMs
+            // The LAN delegate also handles MediaSession seeks and reports them itself.
+            if (remote !is RemoteRendererPlayer) notifyRemoteSeek(positionMs)
             return
         }
         // Reflected immediately so the progress bar does not snap back while the seek is queued.
@@ -1520,7 +1551,7 @@ internal class CrossfadeExoPlayerAdapter(
 
     /** The index Next plays after [from]; [from] itself when nothing follows it. [from] defaults to the
      *  current track, and precaching walks it forward to reach the track after next. */
-    private fun getNextMediaItemIndex(from: Int = localCurrentMediaItemIndex): Int =
+    internal fun getNextMediaItemIndex(from: Int = localCurrentMediaItemIndex): Int =
         when (internalRepeatMode) {
             PlayerConstants.REPEAT_MODE_ALL -> {
                 if (internalShuffleModeEnabled && shuffleOrder.isNotEmpty()) {

@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.data.repository
 
 import com.maxrave.data.db.MusicDatabase
@@ -59,6 +78,50 @@ internal class CommonRepositoryImpl(
         isDevBuild: Boolean,
     ) {
         youTube.cookiePath = cookiePath.toPath()
+        // Every connection the app opens reads its proxy, Secure DNS and "Downloaded music only"
+        // from AppNetwork, so the saved settings go there the moment they change. Never on this scope's
+        // own thread: on Desktop that is the player's, which waits for these settings before it opens
+        // a track (StreamRelay.wrap), and so held both up for the full three seconds.
+        coroutineScope.launch(Dispatchers.Default) {
+            combine(
+                combine(
+                    dataStoreManager.usingProxy,
+                    dataStoreManager.proxyType,
+                    dataStoreManager.proxyHost,
+                    dataStoreManager.proxyPort,
+                ) { usingProxy, proxyType, proxyHost, proxyPort ->
+                    ProxyData(proxyType, proxyHost, proxyPort, "", "").takeIf { usingProxy == DataStoreManager.TRUE }
+                },
+                dataStoreManager.proxyUsername,
+                dataStoreManager.proxyPassword,
+                dataStoreManager.getString(NetworkPrefs.DOH_PROVIDER),
+                dataStoreManager.getString(NetworkPrefs.DOH_CUSTOM_URL),
+            ) { proxy, username, password, dohProvider, dohCustomUrl ->
+                NetworkSettings(
+                    proxy =
+                        proxy?.takeIf { it.host.isNotBlank() && it.port in 1..65535 }?.let {
+                            AppProxy(
+                                kind = if (it.type == DataStoreManager.ProxyType.PROXY_TYPE_HTTP) ProxyKind.HTTP else ProxyKind.SOCKS,
+                                host = it.host.trim(),
+                                port = it.port,
+                                username = username,
+                                password = password,
+                            )
+                        },
+                    doh = DohProvider.fromId(dohProvider),
+                    dohCustomUrl = dohCustomUrl.orEmpty(),
+                )
+            }.combine(dataStoreManager.getString(NetworkPrefs.OFFLINE_ONLY)) { settings, offlineOnly ->
+                settings.copy(offlineOnly = offlineOnly == DataStoreManager.TRUE)
+            }.distinctUntilChanged()
+                .collectLatest { settings ->
+                    AppNetwork.update(settings)
+                    Logger.i(
+                        "Network",
+                        "proxy=${settings.proxy?.kind ?: "off"}, secureDns=${settings.doh?.id ?: "off"}, offlineOnly=${settings.offlineOnly}",
+                    )
+                }
+        }
         coroutineScope.launch {
             val resetSpotifyToken =
                 launch {
@@ -153,49 +216,6 @@ internal class CommonRepositoryImpl(
                         // engine (getEngine) takes it from AppNetwork per connection, and a fixed engine
                         // proxy would win over that and lag behind it.
                     }
-                }
-            // Every connection the app opens reads its proxy, Secure DNS and "Downloaded music only"
-            // from AppNetwork, so the saved settings go there the moment they change.
-            val appNetworkJob =
-                launch {
-                    combine(
-                        combine(
-                            dataStoreManager.usingProxy,
-                            dataStoreManager.proxyType,
-                            dataStoreManager.proxyHost,
-                            dataStoreManager.proxyPort,
-                        ) { usingProxy, proxyType, proxyHost, proxyPort ->
-                            ProxyData(proxyType, proxyHost, proxyPort, "", "").takeIf { usingProxy == DataStoreManager.TRUE }
-                        },
-                        dataStoreManager.proxyUsername,
-                        dataStoreManager.proxyPassword,
-                        dataStoreManager.getString(NetworkPrefs.DOH_PROVIDER),
-                        dataStoreManager.getString(NetworkPrefs.DOH_CUSTOM_URL),
-                    ) { proxy, username, password, dohProvider, dohCustomUrl ->
-                        NetworkSettings(
-                            proxy =
-                                proxy?.takeIf { it.host.isNotBlank() && it.port in 1..65535 }?.let {
-                                    AppProxy(
-                                        kind = if (it.type == DataStoreManager.ProxyType.PROXY_TYPE_HTTP) ProxyKind.HTTP else ProxyKind.SOCKS,
-                                        host = it.host.trim(),
-                                        port = it.port,
-                                        username = username,
-                                        password = password,
-                                    )
-                                },
-                            doh = DohProvider.fromId(dohProvider),
-                            dohCustomUrl = dohCustomUrl.orEmpty(),
-                        )
-                    }.combine(dataStoreManager.getString(NetworkPrefs.OFFLINE_ONLY)) { settings, offlineOnly ->
-                        settings.copy(offlineOnly = offlineOnly == DataStoreManager.TRUE)
-                    }.distinctUntilChanged()
-                        .collectLatest { settings ->
-                            AppNetwork.update(settings)
-                            Logger.i(
-                                "Network",
-                                "proxy=${settings.proxy?.kind ?: "off"}, secureDns=${settings.doh?.id ?: "off"}, offlineOnly=${settings.offlineOnly}",
-                            )
-                        }
                 }
             val dataSyncIdJob =
                 launch {

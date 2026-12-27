@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.data.mediaservice
 
 import com.maxrave.common.ASC
@@ -88,7 +107,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -290,6 +311,7 @@ class SharedMediaPlayerHandler(
     private val dislikedSongs = DislikedSongs(player)
     private val pauseWhenMuted = PauseWhenMuted(player)
     private val longTrackResume = LongTrackResume(player, playbackPositionRepository)
+    private val heardTrack = HeardTrack(player)
 
     // SponsorBlock skip segments
     private val _skipSegments: MutableStateFlow<List<SponsorSkipSegments>?> = MutableStateFlow<List<SponsorSkipSegments>?>(null)
@@ -339,6 +361,7 @@ class SharedMediaPlayerHandler(
     private var toggleLikeJob: Job? = null
 
     private var loadJob: Job? = null
+    private var restoreJob: Job? = null
     private val restoreQueueMutex = Mutex()
 
     private var songEntityJob: Job? = null
@@ -1065,6 +1088,7 @@ class SharedMediaPlayerHandler(
                     val intervalMs = if (AppOnScreen.onScreen.value) tickIntervalMs else OFF_SCREEN_TICK_MS
                     delay(intervalMs.milliseconds)
                     longTrackResume.onTick()
+                    heardTrack.onTick()
                     _simpleMediaState.value = SimpleMediaState.Progress(smoothedPosition(player.currentPosition))
                     updateMacOSElapsedTime()
                     sinceLastPositionSaveMs += intervalMs
@@ -1075,7 +1099,7 @@ class SharedMediaPlayerHandler(
                         // Riding the existing 5s tick instead of adding one: the scrobble point is
                         // half the track or four minutes, so five seconds of granularity is plenty
                         // and the 100ms loop stays as cheap as it was.
-                        scrobbler.onProgress(player.currentPosition)
+                        scrobbler.onProgress(player.currentPosition, player.isPlaying)
                     }
                 }
             }
@@ -1157,16 +1181,19 @@ class SharedMediaPlayerHandler(
             }
 
             PlayerEvent.Next -> {
+                scrobbler.onSkipped()
                 resetCrossfade()
                 player.seekToNext()
             }
 
             PlayerEvent.Previous -> {
+                scrobbler.onSkipped()
                 resetCrossfade()
                 player.seekToPrevious()
             }
 
             PlayerEvent.SkipToPrevious -> {
+                scrobbler.onSkipped()
                 resetCrossfade()
                 player.seekToPreviousMediaItem()
             }
@@ -1302,7 +1329,7 @@ class SharedMediaPlayerHandler(
 
     override fun resetSongAndQueue() {
         player.clearMediaItems()
-        _queueData.value = QueueData()
+        reset()
     }
 
     override fun sleepStart(minutes: Int) = sleepTimer.start(minutes)
@@ -1405,6 +1432,7 @@ class SharedMediaPlayerHandler(
     }
 
     override fun playMediaItemInMediaSource(index: Int) {
+        scrobbler.onSkipped()
         dislikedSongs.onChosen(
             queueData.value.data.listTracks
                 .getOrNull(index)
@@ -1679,7 +1707,8 @@ class SharedMediaPlayerHandler(
                     }
                 }
             } else {
-                coroutineScope.launch {
+                // The load of this queue, like its first page: another queue ends it.
+                loadJob = coroutineScope.launch {
                     _queueData.update {
                         it.copy(
                             queueState = QueueData.StateSource.STATE_INITIALIZING,
@@ -1694,6 +1723,7 @@ class SharedMediaPlayerHandler(
                             if (list != null) {
                                 Logger.d(TAG, "Check loadMore response: ${list.size} tracks")
                                 loadMoreCatalog(list)
+                                currentCoroutineContext().ensureActive()
                                 _queueData.update {
                                     it.copy(
                                         data =
@@ -1781,37 +1811,40 @@ class SharedMediaPlayerHandler(
         if (queueData.value.queueState == QueueData.StateSource.STATE_INITIALIZING) return
         // Downloaded music only: a radio comes from YouTube, so a song picked on its own plays alone.
         if (AppNetwork.current.offlineOnly) return
-        coroutineScope.launch {
-            songRepository.getRelatedData(videoId).collect { response ->
-                when (response) {
-                    is Resource.Success -> {
-                        loadMoreCatalog(response.data?.first?.toCollection(arrayListOf()) ?: arrayListOf())
-                        _queueData.update {
-                            it.copy(
-                                data =
-                                    it.data.copy(
-                                        continuation = response.data?.second,
-                                    ),
-                            )
+        loadJob?.cancel()
+        loadJob =
+            coroutineScope.launch {
+                songRepository.getRelatedData(videoId).collect { response ->
+                    when (response) {
+                        is Resource.Success -> {
+                            loadMoreCatalog(response.data?.first?.toCollection(arrayListOf()) ?: arrayListOf())
+                            currentCoroutineContext().ensureActive()
+                            _queueData.update {
+                                it.copy(
+                                    data =
+                                        it.data.copy(
+                                            continuation = response.data?.second,
+                                        ),
+                                )
+                            }
                         }
-                    }
 
-                    is Resource.Error -> {
-                        Logger.d("Check Related", "getRelated: ${response.message}")
-                        _queueData.update {
-                            it.copy(
-                                queueState = QueueData.StateSource.STATE_INITIALIZED,
-                                data =
-                                    it.data.copy(
-                                        continuation = null,
-                                    ),
-                            )
+                        is Resource.Error -> {
+                            Logger.d("Check Related", "getRelated: ${response.message}")
+                            _queueData.update {
+                                it.copy(
+                                    queueState = QueueData.StateSource.STATE_INITIALIZED,
+                                    data =
+                                        it.data.copy(
+                                            continuation = null,
+                                        ),
+                                )
+                            }
+                            reorderShuffledQueue(player.getCurrentMediaTimeLine())
                         }
-                        reorderShuffledQueue(player.getCurrentMediaTimeLine())
                     }
                 }
             }
-        }
     }
 
     override fun setQueueData(queueData: QueueData.Data) {
@@ -1888,6 +1921,10 @@ class SharedMediaPlayerHandler(
     }
 
     override fun reset() {
+        // Another queue starts. What still fills the one before, the saved queue coming back at start
+        // included, would go on into this one: its songs mixed in and the player moved to its place.
+        restoreJob?.cancel()
+        loadJob?.cancel()
         _queueData.value = QueueData()
     }
 
@@ -1921,6 +1958,7 @@ class SharedMediaPlayerHandler(
         }
         val catalogMetadata: ArrayList<Track> = arrayListOf()
         for (i in 0 until listTrack.size) {
+            currentCoroutineContext().ensureActive()
             val track = listTrack[i]
             var thumbUrl =
                 track.thumbnails?.lastOrNull()?.url
@@ -2027,6 +2065,7 @@ class SharedMediaPlayerHandler(
         if (!player.playWhenReady && isAddToQueue) {
             player.playWhenReady = false
         }
+        currentCoroutineContext().ensureActive()
         _queueData.update {
             it
                 .copy(
@@ -2066,6 +2105,7 @@ class SharedMediaPlayerHandler(
             Logger.w("SimpleMediaServiceHandler", "Catalog size: ${tempQueue.size}")
             Logger.w("SimpleMediaServiceHandler", "Skip index: $index")
             for (i in list.indices) {
+                currentCoroutineContext().ensureActive()
                 val track = list[i]
                 if (track == current) continue
                 var thumbUrl =
@@ -2242,6 +2282,7 @@ class SharedMediaPlayerHandler(
                     Logger.d("MusicSource", "updateCatalog: ${track.title}")
                 }
             }
+            currentCoroutineContext().ensureActive()
             _queueData.update {
                 it.addTrackList(catalogMetadata)
             }
@@ -2402,6 +2443,7 @@ class SharedMediaPlayerHandler(
         type: String,
         index: Int?,
     ) {
+        scrobbler.onSkipped()
         val track =
             when (anyTrack) {
                 is Track -> anyTrack
@@ -2606,7 +2648,7 @@ class SharedMediaPlayerHandler(
     }
 
     override fun mayBeRestoreQueue() {
-        coroutineScope.launch { restoreSavedQueue(playWhenReady = false) }
+        restoreJob = coroutineScope.launch { restoreSavedQueue(playWhenReady = false) }
     }
 
     override suspend fun restoreQueueAndPlay(): Boolean = restoreSavedQueue(playWhenReady = true)
@@ -2815,6 +2857,7 @@ class SharedMediaPlayerHandler(
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        coroutineScope.launch { scrobbler.onPlayingChanged(isPlaying, player.currentPosition) }
         _controlState.value = _controlState.value.copy(isPlaying = isPlaying)
         if (isPlaying) {
             pauseWhenMuted.onPlaying()
@@ -2853,7 +2896,9 @@ class SharedMediaPlayerHandler(
         Logger.w(TAG, "Checking current state before transition ${simpleMediaState.value}")
         val lastPlayed = nowPlayingState.value.songEntity
         val currentState = simpleMediaState.value
-        if (currentState is SimpleMediaState.Progress &&
+        val listenEnded = heardTrack.onTransition(nowPlayingState.value.mediaItem.mediaId, mediaItem?.mediaId)
+        if (listenEnded &&
+            currentState is SimpleMediaState.Progress &&
             lastPlayed != null &&
             lastPlayed.durationSeconds > 0 &&
             lastPlayed.videoId != dislikedSongs.unheardVideoId
@@ -3087,6 +3132,9 @@ class SharedMediaPlayerHandler(
         _controlState.update {
             it.copy(isCrossfading = isCrossfading)
         }
+        // teal.fm's short-track rule allows for a fade only when one really ran.
+        if (isCrossfading) coroutineScope.launch { scrobbler.onCrossfadeStarted() }
+        if (!isCrossfading) coroutineScope.launch { scrobbler.onCrossfadeEnded() }
         // A radio batch lands 1–3 s after the transition that asked for it, which with crossfade on
         // is mid-fade, and the adapters refuse to trim while fading (the fade remembers the track it
         // may revert to as a playlist POSITION). Retry the moment the fade ends, or users with

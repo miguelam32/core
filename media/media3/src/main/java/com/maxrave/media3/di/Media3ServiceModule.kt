@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.media3.di
 
 import android.app.Activity
@@ -56,6 +75,7 @@ import com.maxrave.domain.mediaservice.handler.DownloadHandler
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.domain.mediaservice.player.MediaPlayerInterface
 import com.maxrave.domain.repository.CacheRepository
+import com.maxrave.domain.repository.CarRepository
 import com.maxrave.domain.repository.HomeRepository
 import com.maxrave.domain.repository.LocalPlaylistRepository
 import com.maxrave.domain.repository.PlaylistRepository
@@ -64,6 +84,7 @@ import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.repository.StreamRepository
 import com.maxrave.logger.Logger
 import com.maxrave.media3.cast.CastHandoffManager
+import com.maxrave.media3.lancast.LanCastHandoff
 import com.maxrave.media3.waveform.WaveformReader
 import com.maxrave.media3.cast.CastStreamResolver
 import com.maxrave.media3.exoplayer.CrossfadeExoPlayerAdapter
@@ -234,6 +255,14 @@ private val mediaServiceModule =
             ).also { it.start() }
         }
 
+        // DLNA, Sonos and FCast: in every build, no GMS.
+        single<LanCastHandoff>(createdAtStart = true) {
+            LanCastHandoff(
+                adapter = get<MediaPlayerInterface>() as CrossfadeExoPlayerAdapter,
+                scope = get(qualifier = named(SERVICE_SCOPE)),
+            ).also { it.start() }
+        }
+
         // MediaSession Callback for main player
         single<MediaLibrarySession.Callback>(createdAtStart = true) {
             SimpleMediaSessionCallback(
@@ -247,6 +276,7 @@ private val mediaServiceModule =
                 get<HomeRepository>(),
                 get<StreamRepository>(),
                 get<DataStoreManager>(),
+                get<CarRepository>(),
             )
         }
 

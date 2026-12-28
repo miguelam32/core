@@ -24,6 +24,7 @@ import com.maxrave.logger.Logger
 import com.maxrave.media3.R
 import com.maxrave.media3.extension.toCommandButton
 import com.maxrave.media3.utils.CoilBitmapLoader
+import com.maxrave.media3.extension.IslandLyricsExporter
 import com.maxrave.media3.extension.LyricsUdpExporter
 import com.maxrave.domain.repository.LyricsCanvasRepository
 import androidx.media3.common.MediaItem
@@ -129,6 +130,7 @@ internal class SimpleMediaService :
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val videoId = mediaItem?.mediaId?.substringAfterLast("/")
                 mzkLyricsJob?.cancel()
+                IslandLyricsExporter.clear()
                 if (videoId != null && mzkLyricsExportEnabled) {
                     val artist = mediaItem?.mediaMetadata?.artist?.toString() ?: ""
                     val title = mediaItem?.mediaMetadata?.title?.toString() ?: ""
@@ -146,6 +148,7 @@ internal class SimpleMediaService :
                             )
                             val lines = entity?.lines
                             if (!lines.isNullOrEmpty()) {
+                                IslandLyricsExporter.setLines(lines)
                                 lines.forEachIndexed { index, line ->
                                     LyricsUdpExporter.sendMeta(
                                         videoId,
@@ -197,6 +200,7 @@ internal class SimpleMediaService :
                     val result = lyrics
                     if (result != null) {
                         val entity = result.toLyricsEntity(videoId)
+                        entity.lines?.let { IslandLyricsExporter.setLines(it) }
                         lyricsCanvasRepository.insertLyrics(entity)
                         LyricsUdpExporter.sendDebug("FALLBACK success, lines=${entity.lines?.size}")
                         entity.lines?.forEachIndexed { index, line ->
@@ -220,6 +224,7 @@ internal class SimpleMediaService :
             while (isActive) {
                 if (player.isPlaying && mzkLyricsExportEnabled) {
                     LyricsUdpExporter.sendPosition(player.currentPosition)
+                    IslandLyricsExporter.sendNow(player.currentPosition)
                     mzkSongResendTick++
                     if (mzkSongResendTick >= 20 && mzkLastSongTitle.isNotEmpty()) {
                         mzkSongResendTick = 0

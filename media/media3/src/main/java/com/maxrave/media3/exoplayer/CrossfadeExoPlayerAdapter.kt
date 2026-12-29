@@ -68,6 +68,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -172,7 +173,8 @@ internal class CrossfadeExoPlayerAdapter(
         // MZKXLF-HOOK: no borrar en merge - el ojo del nubia baila con la musica
         coroutineScope.launch {
             var fromButton = false
-            dataStoreManager.eyeLightEnabled.collect { enabled ->
+            // Los ajustes avisan cuando cambia cualquiera: sin el filtro, el ojo guinaria al mover el volumen.
+            dataStoreManager.eyeLightEnabled.distinctUntilChanged().collect { enabled ->
                 EyeLight.turn(on = enabled == DataStoreManager.TRUE, wink = fromButton)
                 fromButton = true
             }

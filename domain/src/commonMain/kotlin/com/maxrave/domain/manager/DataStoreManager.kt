@@ -100,6 +100,10 @@ interface DataStoreManager {
 
     suspend fun setVuTcpEnabled(enabled: Boolean)
 
+    val eyeLightEnabled: Flow<String>
+
+    suspend fun setEyeLightEnabled(enabled: Boolean)
+
     val skipSilent: Flow<String>
 
     suspend fun setSkipSilent(skip: Boolean)

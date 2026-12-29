@@ -9,6 +9,7 @@ import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import com.maxrave.domain.data.player.LiveStreamRegistry
 import com.maxrave.logger.Logger
+import com.maxrave.media3.eye.EyeLight
 import java.nio.ByteBuffer
 
 /** Reads only PCM actually consumed by the existing sink; never owns playback or another decoder. */
@@ -71,6 +72,8 @@ internal class WaveformAudioSink(
                         val framesBefore = (recordedPosition - bufferStart) / frameBytes
                         val mediaTimeUs = presentationTimeUs - streamOffsetUs + framesBefore * 1_000_000L / format.sampleRate
                         waveforms.append(mediaId, input, mediaTimeUs, format.sampleRate, format.channelCount, format.pcmEncoding)
+                        // MZKXLF-HOOK: no borrar en merge - el ojo del nubia oye lo mismo
+                        EyeLight.hear(mediaId, input, mediaTimeUs, format.sampleRate, format.channelCount, format.pcmEncoding)
                         recordedPosition = frameEnd
                     }
                 }

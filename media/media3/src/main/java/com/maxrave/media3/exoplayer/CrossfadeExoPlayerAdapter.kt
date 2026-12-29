@@ -59,6 +59,7 @@ import com.maxrave.media3.audio.SleepFadeAudioProcessor
 import com.maxrave.media3.audio.StereoEffectsAudioProcessor
 import com.maxrave.media3.service.mediasourcefactory.isLiveStreamDetected
 import com.maxrave.media3.exoplayer.CrossfadeExoPlayerAdapter.Companion.SPEED_PITCH_STEP
+import com.maxrave.media3.eye.EyeLight
 import com.maxrave.media3.service.mediasourcefactory.MergingMediaSourceFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -166,6 +167,14 @@ internal class CrossfadeExoPlayerAdapter(
             dataStoreManager.vuTcpEnabled.collect { enabled ->
                 internalVuTapEnabled = (enabled == DataStoreManager.TRUE)
                 Logger.d(TAG, "VU tap (PCM UDP) enabled: $internalVuTapEnabled")
+            }
+        }
+        // MZKXLF-HOOK: no borrar en merge - el ojo del nubia baila con la musica
+        coroutineScope.launch {
+            var fromButton = false
+            dataStoreManager.eyeLightEnabled.collect { enabled ->
+                EyeLight.turn(on = enabled == DataStoreManager.TRUE, wink = fromButton)
+                fromButton = true
             }
         }
     }
@@ -1733,6 +1742,7 @@ internal class CrossfadeExoPlayerAdapter(
     // ========== Release Resources ==========
 
     override fun release() {
+        EyeLight.close() // MZKXLF-HOOK: no borrar en merge - suelta la luz antes de cerrar
         eightDOrbit.setPlaying(false)
         // Cancel all ongoing jobs
         currentLoadJob?.cancel()
@@ -3359,6 +3369,15 @@ internal class CrossfadeExoPlayerAdapter(
                                 val buf = timelinePlayer.bufferedPosition
 
                                 if (pos >= 0) cachedPosition = pos
+                                // MZKXLF-HOOK: no borrar en merge - por donde va la cancion, para el ojo del nubia
+                                timelinePlayer.currentMediaItem?.mediaId?.let { id ->
+                                    EyeLight.at(
+                                        id.removePrefix(MERGING_DATA_TYPE.VIDEO),
+                                        pos,
+                                        timelinePlayer.isPlaying,
+                                        timelinePlayer.playbackParameters.speed,
+                                    )
+                                }
                                 if (dur > 0) cachedDuration = dur
                                 if (buf >= 0) cachedBufferedPosition = buf
 
